@@ -1,0 +1,214 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="Vision.UI.Views.VisionView">
+  <Grid Margin="14" ColumnDefinitions="*,360" RowDefinitions="Auto,*">
+
+    <Border Grid.Row="0" Grid.ColumnSpan="2" Margin="0,0,0,12" BorderBrush="#303030" BorderThickness="1" CornerRadius="10" Padding="10">
+      <Grid ColumnDefinitions="Auto,Auto,*" RowDefinitions="Auto">
+        <TextBlock Text="Detekce mezery (ověřovací panel)" FontSize="18" FontWeight="Bold" Margin="0,0,20,0"/>
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+          <RadioButton Content="Left" IsChecked="{Binding VisionIsLeft, Mode=TwoWay}"/>
+          <RadioButton Content="Right" IsChecked="{Binding VisionIsRight, Mode=TwoWay}"/>
+        </StackPanel>
+        <TextBlock Grid.Column="2" Text="{Binding VisionStatusText}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+      </Grid>
+    </Border>
+
+    <!-- 2x2 panels -->
+    <Grid Grid.Row="1" Grid.Column="0" RowDefinitions="*,*" ColumnDefinitions="*,*" ColumnSpacing="12" RowSpacing="12">
+
+      <Border Grid.Row="0" Grid.Column="0" BorderBrush="#303030" BorderThickness="1" CornerRadius="10" Padding="10">
+        <Grid RowDefinitions="Auto,*">
+          <TextBlock Text="ORIGINÁL + DETEKCE" Foreground="Green" FontWeight="Bold"/>
+          <Border Grid.Row="1" Margin="0,10,0,0" Background="#F3F4F6" CornerRadius="10" Padding="8">
+            <Viewbox Stretch="Uniform">
+              <Image Source="{Binding VisionBmpOriginalOverlay}"/>
+            </Viewbox>
+          </Border>
+        </Grid>
+      </Border>
+
+      <Border Grid.Row="0" Grid.Column="1" BorderBrush="#303030" BorderThickness="1" CornerRadius="10" Padding="10">
+        <Grid RowDefinitions="Auto,*">
+          <TextBlock Text="Detekce Matlab" Foreground="Orange" FontWeight="Bold"/>
+          <Border Grid.Row="1" Margin="0,10,0,0" Background="#F3F4F6" CornerRadius="10" Padding="8">
+            <Viewbox Stretch="Uniform">
+              <Image Source="{Binding VisionBmpMatlab}"/>
+            </Viewbox>
+          </Border>
+        </Grid>
+      </Border>
+
+      <Border Grid.Row="1" Grid.Column="0" BorderBrush="#303030" BorderThickness="1" CornerRadius="10" Padding="10">
+        <Grid RowDefinitions="Auto,*">
+          <TextBlock Text="BINÁRNÍ MASKA (B-THR)" Foreground="#00B7FF" FontWeight="Bold"/>
+          <Border Grid.Row="1" Margin="0,10,0,0" Background="#F3F4F6" CornerRadius="10" Padding="8">
+            <Viewbox Stretch="Uniform">
+              <Image Source="{Binding VisionBmpMask}"/>
+            </Viewbox>
+          </Border>
+        </Grid>
+      </Border>
+
+      <Border Grid.Row="1" Grid.Column="1" BorderBrush="#303030" BorderThickness="1" CornerRadius="10" Padding="10">
+        <Grid RowDefinitions="Auto,*">
+          <TextBlock Text="Detekce s filtrem" Foreground="Magenta" FontWeight="Bold"/>
+          <Border Grid.Row="1" Margin="0,10,0,0" Background="#F3F4F6" CornerRadius="10" Padding="8">
+            <Viewbox Stretch="Uniform">
+              <Image Source="{Binding VisionBmpFiltered}"/>
+            </Viewbox>
+          </Border>
+        </Grid>
+      </Border>
+
+    </Grid>
+
+    <!-- Right settings -->
+    <Border Grid.Row="1" Grid.Column="1" BorderBrush="#303030" BorderThickness="1" CornerRadius="10" Padding="12">
+      <ScrollViewer>
+        <StackPanel Spacing="12">
+          <TextBlock Text="NASTAVENÍ" FontSize="18" FontWeight="Bold" HorizontalAlignment="Center"/>
+
+          <!-- Thresholds -->
+          <StackPanel Spacing="6">
+            <TextBlock Text="{Binding ThrRLabel}" />
+            <Slider Minimum="0" Maximum="255" Value="{Binding ThrR, Mode=TwoWay}" />
+          </StackPanel>
+
+          <StackPanel Spacing="6">
+            <TextBlock Text="{Binding ThrGLabel}" />
+            <Slider Minimum="0" Maximum="255" Value="{Binding ThrG, Mode=TwoWay}" />
+          </StackPanel>
+
+          <StackPanel Spacing="6">
+            <TextBlock Text="{Binding ThrBLabel}" />
+            <Slider Minimum="0" Maximum="255" Value="{Binding ThrB, Mode=TwoWay}" />
+          </StackPanel>
+
+          <Separator/>
+
+          <!-- ROI -->
+          <TextBlock Text="ROI (border1)" FontSize="16" FontWeight="Bold"/>
+
+          <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="10" RowSpacing="8">
+            <TextBlock Grid.Row="0" Grid.Column="0" Text="X:" VerticalAlignment="Center"/>
+            <NumericUpDown Grid.Row="0" Grid.Column="1" Minimum="0" Maximum="20000" Value="{Binding RoiX, Mode=TwoWay}"/>
+
+            <TextBlock Grid.Row="1" Grid.Column="0" Text="Y:" VerticalAlignment="Center"/>
+            <NumericUpDown Grid.Row="1" Grid.Column="1" Minimum="0" Maximum="20000" Value="{Binding RoiY, Mode=TwoWay}"/>
+
+            <TextBlock Grid.Row="2" Grid.Column="0" Text="W:" VerticalAlignment="Center"/>
+            <NumericUpDown Grid.Row="2" Grid.Column="1" Minimum="1" Maximum="30000" Value="{Binding RoiW, Mode=TwoWay}"/>
+
+            <TextBlock Grid.Row="3" Grid.Column="0" Text="H:" VerticalAlignment="Center"/>
+            <NumericUpDown Grid.Row="3" Grid.Column="1" Minimum="1" Maximum="30000" Value="{Binding RoiH, Mode=TwoWay}"/>
+          </Grid>
+
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <Button Content="Auto ROI" Command="{Binding VisionAutoRoiCommand}"/>
+            <Button Content="Reset prahů" Command="{Binding VisionResetThresholdsCommand}"/>
+          </StackPanel>
+
+          <Separator/>
+
+          <!-- Advanced settings -->
+          <Expander IsExpanded="False">
+            <Expander.Header>
+              <TextBlock Text="Pokročilé parametry" FontSize="16" FontWeight="Bold"/>
+            </Expander.Header>
+
+            <StackPanel Spacing="12" Margin="0,10,0,0">
+
+              <!-- MaxPos -->
+              <TextBlock Text="MaxPos (hledání border2 startu)" FontWeight="SemiBold"/>
+              <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="10" RowSpacing="8">
+                <TextBlock Grid.Row="0" Grid.Column="0" Text="SearchWidthPx:" VerticalAlignment="Center"/>
+                <NumericUpDown Grid.Row="0" Grid.Column="1" Minimum="1" Maximum="5000"
+                             Value="{Binding MaxPosSearchWidthPx, Mode=TwoWay}" />
+
+                <TextBlock Grid.Row="1" Grid.Column="0" Text="Scale (např. 1.08):" VerticalAlignment="Center"/>
+                <NumericUpDown Grid.Row="1" Grid.Column="1" Minimum="0.1" Maximum="5"
+                             Increment="0.01"
+                             FormatString="0.00"
+                             Value="{Binding MaxPosScale, Mode=TwoWay}" />
+
+                <TextBlock Grid.Row="2" Grid.Column="0" Text="ExtraOffsetPx:" VerticalAlignment="Center"/>
+                <NumericUpDown Grid.Row="2" Grid.Column="1" Minimum="-5000" Maximum="5000"
+                             Value="{Binding MaxPosExtraOffsetPx, Mode=TwoWay}" />
+              </Grid>
+
+              <Separator/>
+
+              <!-- tmpRect -->
+              <TextBlock Text="tmpRect (crop kolem průsečíku)" FontWeight="SemiBold"/>
+              <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto" ColumnSpacing="10" RowSpacing="8">
+                <TextBlock Grid.Row="0" Grid.Column="0" Text="OffsetX:" VerticalAlignment="Center"/>
+                <NumericUpDown Grid.Row="0" Grid.Column="1" Minimum="-5000" Maximum="5000"
+                             Value="{Binding TmpOffsetX, Mode=TwoWay}"/>
+
+                <TextBlock Grid.Row="1" Grid.Column="0" Text="OffsetY:" VerticalAlignment="Center"/>
+                <NumericUpDown Grid.Row="1" Grid.Column="1" Minimum="-5000" Maximum="5000"
+                             Value="{Binding TmpOffsetY, Mode=TwoWay}"/>
+
+                <TextBlock Grid.Row="2" Grid.Column="0" Text="W:" VerticalAlignment="Center"/>
+                <NumericUpDown Grid.Row="2" Grid.Column="1" Minimum="1" Maximum="30000"
+                             Value="{Binding TmpW, Mode=TwoWay}"/>
+
+                <TextBlock Grid.Row="3" Grid.Column="0" Text="H:" VerticalAlignment="Center"/>
+                <NumericUpDown Grid.Row="3" Grid.Column="1" Minimum="1" Maximum="30000"
+                             Value="{Binding TmpH, Mode=TwoWay}"/>
+
+                <CheckBox Grid.Row="4" Grid.Column="1" Content="UseAbsStart" IsChecked="{Binding TmpUseAbsStart, Mode=TwoWay}" />
+              </Grid>
+
+              <Separator/>
+
+              <!-- Regression -->
+              <TextBlock Text="Regrese" FontWeight="SemiBold"/>
+              <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto" ColumnSpacing="10" RowSpacing="8">
+                <TextBlock Grid.Row="0" Grid.Column="0" Text="ResidualThrPx:" VerticalAlignment="Center"/>
+                <NumericUpDown Grid.Row="0" Grid.Column="1" Minimum="0" Maximum="50"
+                             Increment="0.1"
+                             FormatString="0.0"
+                             Value="{Binding RegressionResidualThrPx, Mode=TwoWay}" />
+              </Grid>
+
+              <Separator/>
+
+              <!-- Settlement -->
+              <TextBlock Text="Settlement (filtered)" FontWeight="SemiBold"/>
+              <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="10" RowSpacing="8">
+                <TextBlock Grid.Row="0" Grid.Column="0" Text="ThrPx:" VerticalAlignment="Center"/>
+                <NumericUpDown Grid.Row="0" Grid.Column="1" Minimum="0" Maximum="50"
+                             Increment="0.1"
+                             FormatString="0.0"
+                             Value="{Binding SettlementThrPx, Mode=TwoWay}" />
+
+                <TextBlock Grid.Row="1" Grid.Column="0" Text="Len:" VerticalAlignment="Center"/>
+                <NumericUpDown Grid.Row="1" Grid.Column="1" Minimum="1" Maximum="5000"
+                             Value="{Binding SettlementLen, Mode=TwoWay}" />
+
+                <TextBlock Grid.Row="2" Grid.Column="0" Text="Offset:" VerticalAlignment="Center"/>
+                <NumericUpDown Grid.Row="2" Grid.Column="1" Minimum="-5000" Maximum="5000"
+                             Value="{Binding SettlementOffset, Mode=TwoWay}" />
+              </Grid>
+
+            </StackPanel>
+          </Expander>
+
+          <Separator/>
+
+          <Button Content="Načíst obrázek (pro vybranou stranu)" Command="{Binding VisionLoadImageCommand}"/>
+          <Button Content="Přepočítat" Command="{Binding VisionRecomputeCommand}"/>
+          <Button Content="Uložit nastavení (Left/Right)" Command="{Binding VisionSaveSettingsCommand}"/>
+
+          <Separator/>
+
+          <TextBlock Text="{Binding VisionResultText}" FontFamily="Consolas" />
+          <TextBlock Text="{Binding VisionDiagText}" TextWrapping="Wrap" FontFamily="Consolas" FontSize="12" />
+        </StackPanel>
+      </ScrollViewer>
+    </Border>
+
+  </Grid>
+</UserControl>

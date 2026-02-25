@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>Vision.Service</AssemblyName>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Vision.Core\Vision.Core.csproj" />
+    <ProjectReference Include="..\Vision.IO.Plc\Vision.IO.Plc.csproj" />
+    <ProjectReference Include="..\Vision.IO.Cameras\Vision.IO.Cameras.csproj" />
+
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.3" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Console" Version="10.0.3" />
+
+    <!-- Vision verify / algorithm -->
+    <PackageReference Include="OpenCvSharp4" Version="4.13.0.20260222" />
+    <PackageReference Include="OpenCvSharp4.runtime.win" Version="4.13.0.20260222" Condition="'$(OS)' == 'Windows_NT'" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,73 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="Vision.UI.Views.SettingsView">
+
+  <ScrollViewer>
+    <StackPanel Margin="16" Spacing="12" MaxWidth="720">
+      <TextBlock Text="Nastavení" FontSize="18" FontWeight="Bold" />
+      <TextBlock Text="PLC připojení + handshake časování (uloží se do appsettings.user.json)." />
+
+      <TextBlock Text="PLC" FontWeight="SemiBold" />
+      <Grid ColumnDefinitions="200,*" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="8" ColumnSpacing="12">
+        <TextBlock Grid.Row="0" Grid.Column="0" Text="PLC IP" VerticalAlignment="Center" />
+        <TextBox  Grid.Row="0" Grid.Column="1" Text="{Binding PlcIp, Mode=TwoWay}" Watermark="např. 192.168.0.10" />
+
+        <TextBlock Grid.Row="1" Grid.Column="0" Text="Rack" VerticalAlignment="Center" />
+        <NumericUpDown Grid.Row="1" Grid.Column="1" Minimum="0" Maximum="10" Value="{Binding PlcRack, Mode=TwoWay}" />
+
+        <TextBlock Grid.Row="2" Grid.Column="0" Text="Slot" VerticalAlignment="Center" />
+        <NumericUpDown Grid.Row="2" Grid.Column="1" Minimum="0" Maximum="10" Value="{Binding PlcSlot, Mode=TwoWay}" />
+
+        <TextBlock Grid.Row="3" Grid.Column="0" Text="DB číslo (Elvac: DB1121)" VerticalAlignment="Center" />
+        <NumericUpDown Grid.Row="3" Grid.Column="1" Minimum="1" Maximum="65535" Value="{Binding PlcDbNumber, Mode=TwoWay}" />
+      </Grid>
+
+      <Expander IsExpanded="True">
+        <Expander.Header>
+          <TextBlock Text="Handshake časování" FontWeight="SemiBold" />
+        </Expander.Header>
+
+        <StackPanel Spacing="10" Margin="0,8,0,0">
+          <TextBlock Text="Vše v milisekundách. PC watchdog musí být delší než PLC watchdog (~2 s)." />
+
+          <Grid ColumnDefinitions="260,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="8" ColumnSpacing="12">
+            <TextBlock Grid.Row="0" Grid.Column="0" Text="ResetPulseMs (DBX114.7)" VerticalAlignment="Center" />
+            <NumericUpDown Grid.Row="0" Grid.Column="1" Minimum="10" Maximum="5000" Value="{Binding ResetPulseMs, Mode=TwoWay}" />
+
+            <TextBlock Grid.Row="1" Grid.Column="0" Text="PollMs (Refresh perioda)" VerticalAlignment="Center" />
+            <NumericUpDown Grid.Row="1" Grid.Column="1" Minimum="1" Maximum="500" Value="{Binding PollMs, Mode=TwoWay}" />
+
+            <TextBlock Grid.Row="2" Grid.Column="0" Text="WaitPlcReadyMs (Enable+Ready)" VerticalAlignment="Center" />
+            <NumericUpDown Grid.Row="2" Grid.Column="1" Minimum="100" Maximum="60000" Value="{Binding WaitPlcReadyMs, Mode=TwoWay}" />
+
+            <TextBlock Grid.Row="3" Grid.Column="0" Text="WaitAckMs (Req→Ack)" VerticalAlignment="Center" />
+            <NumericUpDown Grid.Row="3" Grid.Column="1" Minimum="50" Maximum="30000" Value="{Binding WaitAckMs, Mode=TwoWay}" />
+
+            <TextBlock Grid.Row="4" Grid.Column="0" Text="WaitDoneMs (Ack→Done)" VerticalAlignment="Center" />
+            <NumericUpDown Grid.Row="4" Grid.Column="1" Minimum="50" Maximum="60000" Value="{Binding WaitDoneMs, Mode=TwoWay}" />
+
+            <TextBlock Grid.Row="5" Grid.Column="0" Text="PcWatchdogMs (celá transakce)" VerticalAlignment="Center" />
+            <NumericUpDown Grid.Row="5" Grid.Column="1" Minimum="500" Maximum="120000" Value="{Binding PcWatchdogMs, Mode=TwoWay}" />
+
+            <TextBlock Grid.Row="6" Grid.Column="0" Text="WatchdogSafetyMarginMs" VerticalAlignment="Center" />
+            <NumericUpDown Grid.Row="6" Grid.Column="1" Minimum="0" Maximum="60000" Value="{Binding WatchdogSafetyMarginMs, Mode=TwoWay}" />
+          </Grid>
+
+          <StackPanel Orientation="Horizontal" Spacing="18">
+            <CheckBox Content="PulseResetAtStart" IsChecked="{Binding PulseResetAtStart, Mode=TwoWay}" />
+            <CheckBox Content="SendResetAfterFinish" IsChecked="{Binding SendResetAfterFinish, Mode=TwoWay}" />
+            <CheckBox Content="ModeAutoAllowed (DBX114.2)" IsChecked="{Binding ModeAutoAllowed, Mode=TwoWay}" />
+          </StackPanel>
+        </StackPanel>
+      </Expander>
+
+      <StackPanel Orientation="Horizontal" Spacing="10">
+        <Button Content="Načíst" Command="{Binding ReloadCommand}" />
+        <Button Content="Uložit" Command="{Binding SaveCommand}" />
+        <Button Content="Uložit + použít (restart engine)" Command="{Binding SaveAndApplyCommand}" />
+      </StackPanel>
+
+      <TextBlock Text="{Binding StatusText}" FontFamily="Consolas" />
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>
