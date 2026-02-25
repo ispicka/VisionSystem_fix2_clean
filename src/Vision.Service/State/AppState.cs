@@ -49,6 +49,7 @@ public sealed class AppState
             frame = _testLeft;
             return true;
         }
+
         frame = null;
         return false;
     }
@@ -60,6 +61,7 @@ public sealed class AppState
             frame = _testRight;
             return true;
         }
+
         frame = null;
         return false;
     }
@@ -71,7 +73,12 @@ public sealed class AppState
 
     public void RequestManualStep(StepCommand cmd) => _manualSteps.Enqueue(cmd);
 
-    public bool TryDequeueManualStep(out StepCommand cmd) => _manualSteps.TryDequeue(out cmd);
+    /// <summary>
+    /// Returns true when a command was dequeued. When false, cmd is null.
+    /// (Fixes CS8601: queue may output null for reference types.)
+    /// </summary>
+    public bool TryDequeueManualStep(out StepCommand? cmd)
+        => _manualSteps.TryDequeue(out cmd);
 
     public void AddMsg(string msg)
     {

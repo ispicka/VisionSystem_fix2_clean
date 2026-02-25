@@ -1,180 +1,268 @@
-using System.Globalization;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
+using System;
+using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Vision.Core;
-using Vision.Service.Composition;
+using Vision.Core.Control;
+using Vision.IO.Cameras;
+using Vision.IO.Plc;
 using Vision.Service.State;
 
 namespace Vision.Service.Services;
 
-public class EngineHostedService : IHostedService
-{
-    private readonly AppState _state;
-    private readonly ILogger<EngineHostedService> _logger;
-
-    public EngineHostedService(AppState state, ILogger<EngineHostedService> logger)
-    {
-        _state = state;
-        _logger = logger;
-    }
-
-    public Task StartAsync(CancellationToken cancellationToken)
-    {
-        _logger.LogInformation("Vision Engine started");
-        return Task.CompletedTask;
-    }
-
-    public Task StopAsync(CancellationToken cancellationToken)
-    {
-        _logger.LogInformation("Vision Engine stopped");
-        return Task.CompletedTask;
-    }
-}
-
-//namespace Vision.UI.Services;
-
 /// <summary>
-/// Starts the same backend engine (Orchestrator) inside the UI process.
-/// Later you can split to separate service if needed.
+/// Backend orchestrator:
+/// - polls PLC state
+/// - acquires frames (live camera OR test frame injected from UI)
+/// - runs per-side detectors
+/// - updates AppState snapshot fields
+/// - in Auto mode computes regulation steps and executes handshake step via PLC
+///
+/// IMPORTANT: must never block UI thread. Runs as BackgroundService.
 /// </summary>
-public static class EngineHost
+public sealed class EngineHostedService : BackgroundService
 {
-    private static IHost? _host;
+    private readonly ILogger<EngineHostedService> _log;
+    private readonly AppState _state;
+    private readonly IPlcClient _plc;
+    private readonly ICameraProvider _cams;
+    private readonly ILeftGapDetector _detLeft;
+    private readonly IRightGapDetector _detRight;
 
-    public static AppState State { get; private set; } = null!;
+    private readonly RegulationModule _regLeft;
+    private readonly RegulationModule _regRight;
 
-    /// <param name="userAppsettingsPath">
-    /// Optional per-user JSON settings file (overrides appsettings.json defaults).
-    /// Typical path: %APPDATA%\KERN\VisionSystem\appsettings.user.json
-    /// </param>
-    public static async Task StartAsync(string? userAppsettingsPath = null, CancellationToken ct = default)
+    private Frame? _lastLeft;
+    private Frame? _lastRight;
+    private DateTimeOffset _lastLeftSeen = DateTimeOffset.MinValue;
+    private DateTimeOffset _lastRightSeen = DateTimeOffset.MinValue;
+
+    private DateTimeOffset _lastComputeAt = DateTimeOffset.MinValue;
+    private DateTimeOffset _lastComposedLogAt = DateTimeOffset.MinValue;
+
+    private SideGapResult? _lastLeftRes;
+    private SideGapResult? _lastRightRes;
+
+    public EngineHostedService(
+        ILogger<EngineHostedService> log,
+        AppState state,
+        IPlcClient plc,
+        ICameraProvider cams,
+        ILeftGapDetector detLeft,
+        IRightGapDetector detRight)
     {
-        if (_host is not null) return;
+        _log = log;
+        _state = state;
+        _plc = plc;
+        _cams = cams;
+        _detLeft = detLeft;
+        _detRight = detRight;
 
-        _host = Host.CreateDefaultBuilder()
-            .ConfigureAppConfiguration(cfg =>
-            {
-                // 1) repo/app defaults (optional)
-                cfg.AddJsonFile("appsettings.json", optional: true, reloadOnChange: true);
+        _regLeft = new RegulationModule(new RegulationModule.Params(
+            Side: SideId.Left,
+            TargetGapMm: 2.0,
+            DeadbandMm: 0.25,
+            HysteresisMm: 0.05,
+            MinQuality: 0.60,
+            CooldownMs: 250,
+            MaxStepsPerAction: 1
+        ));
 
-                // 2) user override (optional)
-                if (!string.IsNullOrWhiteSpace(userAppsettingsPath))
-                    cfg.AddJsonFile(userAppsettingsPath, optional: true, reloadOnChange: true);
-
-                cfg.AddEnvironmentVariables(prefix: "VISION_");
-            })
-            .ConfigureServices((ctx, services) =>
-            {
-                var plcIp = ctx.Configuration["Plc:Ip"] ?? "192.168.0.10";
-                var camSource = ctx.Configuration["Cameras:Source"] ?? "C:\\data\\frames";
-
-                var dbNumber = TryInt(ctx.Configuration["Plc:DbNumber"], 1121);
-                var rack = TryShort(ctx.Configuration["Plc:Rack"], 0);
-                var slot = TryShort(ctx.Configuration["Plc:Slot"], 2);
-
-                var timings = ReadTimings(ctx.Configuration);
-
-                // Vision per-side settings (from config). We avoid IConfigurationBinder dependency here.
-                var visionLeft = ReadVisionSide(ctx.Configuration, sideKey: "Vision:Left");
-                var visionRight = ReadVisionSide(ctx.Configuration, sideKey: "Vision:Right");
-
-                services.AddVisionEngine(
-                    plcIp,
-                    camSource,
-                    plcDbNumber: dbNumber,
-                    plcRack: rack,
-                    plcSlot: slot,
-                    plcTimings: timings,
-                    visionLeft: visionLeft,
-                    visionRight: visionRight);
-            })
-            .ConfigureLogging(logging =>
-            {
-                logging.ClearProviders();
-                logging.AddConsole();
-            })
-            .Build();
-
-        State = _host.Services.GetRequiredService<AppState>();
-
-        await _host.StartAsync(ct);
+        _regRight = new RegulationModule(new RegulationModule.Params(
+            Side: SideId.Right,
+            TargetGapMm: 2.0,
+            DeadbandMm: 0.25,
+            HysteresisMm: 0.05,
+            MinQuality: 0.60,
+            CooldownMs: 250,
+            MaxStepsPerAction: 1
+        ));
     }
 
-    private static PlcHandshakeTimings ReadTimings(IConfiguration cfg)
+    public override async Task StartAsync(CancellationToken cancellationToken)
     {
-        return new PlcHandshakeTimings
+        _state.AddMsg("Orchestrator starting...");
+
+        // Do not crash if PLC/cameras unavailable
+        try { await _plc.ConnectAsync(cancellationToken).ConfigureAwait(false); }
+        catch (Exception ex) { _state.AddMsg("PLC connect failed: " + ex.Message); }
+
+        try { await _cams.StartAsync(cancellationToken).ConfigureAwait(false); }
+        catch (Exception ex) { _state.AddMsg("Cameras start failed: " + ex.Message); }
+
+        await base.StartAsync(cancellationToken).ConfigureAwait(false);
+        _state.AddMsg("Orchestrator started.");
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken ct)
+    {
+        var plcPollDelay = TimeSpan.FromMilliseconds(50);   // 20 Hz
+        var visionPeriod = TimeSpan.FromMilliseconds(500);  // 2 Hz (production)
+        var frameTimeout = TimeSpan.FromSeconds(2);
+
+        while (!ct.IsCancellationRequested)
         {
-            ResetPulseMs = TryInt(cfg["Plc:Timings:ResetPulseMs"], 120),
-            PollMs = TryInt(cfg["Plc:Timings:PollMs"], 20),
-            WaitPlcReadyMs = TryInt(cfg["Plc:Timings:WaitPlcReadyMs"], 5000),
-            WaitAckMs = TryInt(cfg["Plc:Timings:WaitAckMs"], 800),
-            WaitDoneMs = TryInt(cfg["Plc:Timings:WaitDoneMs"], 2500),
-            PcWatchdogMs = TryInt(cfg["Plc:Timings:PcWatchdogMs"], 4000),
-            WatchdogSafetyMarginMs = TryInt(cfg["Plc:Timings:WatchdogSafetyMarginMs"], 1000),
-            PulseResetAtStart = TryBool(cfg["Plc:Timings:PulseResetAtStart"], true),
-            SendResetAfterFinish = TryBool(cfg["Plc:Timings:SendResetAfterFinish"], true),
-            ModeAutoAllowed = TryBool(cfg["Plc:Timings:ModeAutoAllowed"], false),
-        };
+            bool leftUpdated = false;
+            bool rightUpdated = false;
+            bool periodicUpdated = false;
+
+            // UI commands
+            if (_state.TryDequeueResetRequest())
+            {
+                try { await _plc.ResetHandshakeAsync(ct).ConfigureAwait(false); _state.AddMsg("Handshake reset."); }
+                catch (Exception ex) { _state.AddMsg("ResetHandshake error: " + ex.Message); }
+            }
+
+            if (_state.TryDequeueManualStep(out var manual) && manual is not null)
+            {
+                try
+                {
+                    var ok = await _plc.ExecuteStepAsync(manual.Action, 3000, ct).ConfigureAwait(false);
+                    _state.AddMsg(ok ? $"MANUAL {manual.Action}" : $"MANUAL {manual.Action} FAILED");
+                }
+                catch (Exception ex)
+                {
+                    _state.AddMsg("Manual step error: " + ex.Message);
+                }
+            }
+
+            // PLC poll
+            try { _state.Plc = await _plc.ReadStatusAsync(ct).ConfigureAwait(false); }
+            catch (Exception ex) { _state.AddMsg("PLC poll error: " + ex.Message); }
+
+            // Acquire frames (test frames have priority)
+            bool testLeftArrived = _state.TryConsumeTestLeft(out var testLeft) && testLeft is not null;
+            bool testRightArrived = _state.TryConsumeTestRight(out var testRight) && testRight is not null;
+
+            var now = DateTimeOffset.UtcNow;
+
+            if (testLeftArrived)
+            {
+                _lastLeft = testLeft!;
+                _lastLeftSeen = _lastLeft.Timestamp;
+            }
+            else
+            {
+                var left = _cams.TryGetLatest(CameraId.Left);
+                if (left is not null) { _lastLeft = left; _lastLeftSeen = left.Timestamp; }
+            }
+
+            if (testRightArrived)
+            {
+                _lastRight = testRight!;
+                _lastRightSeen = _lastRight.Timestamp;
+            }
+            else
+            {
+                var right = _cams.TryGetLatest(CameraId.Right);
+                if (right is not null) { _lastRight = right; _lastRightSeen = right.Timestamp; }
+            }
+
+            // Timeout supervision
+            bool leftOk = _lastLeft is not null && (now - _lastLeftSeen) <= frameTimeout;
+            bool rightOk = _lastRight is not null && (now - _lastRightSeen) <= frameTimeout;
+
+            _state.CamLeft = new CameraStatus(leftOk, 0, _lastLeftSeen, 0);
+            _state.CamRight = new CameraStatus(rightOk, 0, _lastRightSeen, 0);
+
+            // Immediate compute on test arrival
+            if (testLeftArrived && leftOk && _lastLeft is not null)
+            {
+                try
+                {
+                    _lastLeftRes = await _detLeft.ComputeAsync(_lastLeft, ct).ConfigureAwait(false);
+                    leftUpdated = true;
+                    _state.AddMsg($"TEST LEFT computed: gap={_lastLeftRes.GapMm:0.##} q={_lastLeftRes.Quality:0.00}");
+                }
+                catch (Exception ex) { _state.AddMsg("TEST LEFT compute error: " + ex.Message); }
+            }
+
+            if (testRightArrived && rightOk && _lastRight is not null)
+            {
+                try
+                {
+                    _lastRightRes = await _detRight.ComputeAsync(_lastRight, ct).ConfigureAwait(false);
+                    rightUpdated = true;
+                    _state.AddMsg($"TEST RIGHT computed: gap={_lastRightRes.GapMm:0.##} q={_lastRightRes.Quality:0.00}");
+                }
+                catch (Exception ex) { _state.AddMsg("TEST RIGHT compute error: " + ex.Message); }
+            }
+
+            // Periodic compute
+            bool timeDue = (now - _lastComputeAt) >= visionPeriod;
+            if (timeDue && leftOk && rightOk && _lastLeft is not null && _lastRight is not null)
+            {
+                _lastComputeAt = now;
+                try
+                {
+                    _lastLeftRes = await _detLeft.ComputeAsync(_lastLeft, ct).ConfigureAwait(false);
+                    _lastRightRes = await _detRight.ComputeAsync(_lastRight, ct).ConfigureAwait(false);
+                    periodicUpdated = true;
+                }
+                catch (Exception ex) { _state.AddMsg("Vision compute error: " + ex.Message); }
+            }
+
+            bool shouldCompose = leftUpdated || rightUpdated || periodicUpdated;
+            if (shouldCompose && _lastLeftRes is not null && _lastRightRes is not null)
+            {
+                var q = Math.Min(_lastLeftRes.Quality, _lastRightRes.Quality);
+
+                _state.LastGap = new GapResult(
+                    Timestamp: now,
+                    LeftGapMm: _lastLeftRes.GapMm,
+                    RightGapMm: _lastRightRes.GapMm,
+                    Quality: q,
+                    Diagnostic: $"{_lastLeftRes.Diagnostic} | {_lastRightRes.Diagnostic}"
+                );
+
+                if ((now - _lastComposedLogAt) >= TimeSpan.FromSeconds(1))
+                {
+                    _lastComposedLogAt = now;
+                    _state.AddMsg($"COMPOSED gap: L={_lastLeftRes.GapMm:0.##} R={_lastRightRes.GapMm:0.##} Q={q:0.00}");
+                }
+
+                // Regulation (only meaningful in Auto)
+                var cmdL = _regLeft.Decide(_lastLeftRes, _state.Mode);
+                var cmdR = _regRight.Decide(_lastRightRes, _state.Mode);
+                var cmd = Choose(cmdL, cmdR, _lastLeftRes, _lastRightRes);
+
+                if (cmd is not null)
+                {
+                    try
+                    {
+                        var ok = await _plc.ExecuteStepAsync(cmd.Action, 3000, ct).ConfigureAwait(false);
+                        _state.LastAction = new ControlAction(cmd.Timestamp, cmd.Action, cmd.Steps, cmd.Reason);
+                        _state.AddMsg(ok ? $"AUTO {cmd.Action}" : $"AUTO {cmd.Action} FAILED");
+                    }
+                    catch (Exception ex) { _state.AddMsg("AUTO step error: " + ex.Message); }
+                }
+                else
+                {
+                    _state.LastAction = new ControlAction(now, StepAction.None, 0, "No action");
+                }
+            }
+
+            await Task.Delay(plcPollDelay, ct).ConfigureAwait(false);
+        }
     }
 
-    private static VisionSideSettings ReadVisionSide(IConfiguration cfg, string sideKey)
+    private static StepCommand? Choose(StepCommand? left, StepCommand? right, SideGapResult rL, SideGapResult rR)
     {
-        // Defaults come from constructors in VisionSideSettings.
-        var s = new VisionSideSettings();
+        if (left is null) return right;
+        if (right is null) return left;
 
-        // Thresholds
-        s.Thresholds.R = TryInt(cfg[$"{sideKey}:Thresholds:R"], s.Thresholds.R);
-        s.Thresholds.G = TryInt(cfg[$"{sideKey}:Thresholds:G"], s.Thresholds.G);
-        s.Thresholds.B = TryInt(cfg[$"{sideKey}:Thresholds:B"], s.Thresholds.B);
-
-        // ROI border1
-        s.RoiBorder1.X = TryInt(cfg[$"{sideKey}:RoiBorder1:X"], s.RoiBorder1.X);
-        s.RoiBorder1.Y = TryInt(cfg[$"{sideKey}:RoiBorder1:Y"], s.RoiBorder1.Y);
-        s.RoiBorder1.W = TryInt(cfg[$"{sideKey}:RoiBorder1:W"], s.RoiBorder1.W);
-        s.RoiBorder1.H = TryInt(cfg[$"{sideKey}:RoiBorder1:H"], s.RoiBorder1.H);
-
-        // MaxPos constants
-        s.MaxPos.SearchWidthPx = TryInt(cfg[$"{sideKey}:MaxPos:SearchWidthPx"], s.MaxPos.SearchWidthPx);
-        s.MaxPos.Scale = TryDouble(cfg[$"{sideKey}:MaxPos:Scale"], s.MaxPos.Scale);
-        s.MaxPos.ExtraOffsetPx = TryInt(cfg[$"{sideKey}:MaxPos:ExtraOffsetPx"], s.MaxPos.ExtraOffsetPx);
-
-        // tmpRect around intersection
-        s.TmpRect.OffsetX = TryInt(cfg[$"{sideKey}:TmpRect:OffsetX"], s.TmpRect.OffsetX);
-        s.TmpRect.OffsetY = TryInt(cfg[$"{sideKey}:TmpRect:OffsetY"], s.TmpRect.OffsetY);
-        s.TmpRect.Width = TryInt(cfg[$"{sideKey}:TmpRect:Width"], s.TmpRect.Width);
-        s.TmpRect.Height = TryInt(cfg[$"{sideKey}:TmpRect:Height"], s.TmpRect.Height);
-        s.TmpRect.UseAbsStart = TryBool(cfg[$"{sideKey}:TmpRect:UseAbsStart"], s.TmpRect.UseAbsStart);
-
-        // Regression
-        s.Regression.ResidualThrPx = TryDouble(cfg[$"{sideKey}:Regression:ResidualThrPx"], s.Regression.ResidualThrPx);
-
-        // Settlement
-        s.Settlement.ThrPx = TryDouble(cfg[$"{sideKey}:Settlement:ThrPx"], s.Settlement.ThrPx);
-        s.Settlement.Len = TryInt(cfg[$"{sideKey}:Settlement:Len"], s.Settlement.Len);
-        s.Settlement.Offset = TryInt(cfg[$"{sideKey}:Settlement:Offset"], s.Settlement.Offset);
-
-        return s;
+        var dl = Math.Abs(rL.GapMm - 2.0);
+        var dr = Math.Abs(rR.GapMm - 2.0);
+        return dl >= dr ? left : right;
     }
 
-    private static int TryInt(string? s, int fallback)
-        => int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) ? v : fallback;
-
-    private static short TryShort(string? s, short fallback)
-        => short.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) ? v : fallback;
-
-    private static bool TryBool(string? s, bool fallback)
-        => bool.TryParse(s, out var v) ? v : fallback;
-
-    private static double TryDouble(string? s, double fallback)
-        => double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : fallback;
-
-    public static async Task StopAsync(CancellationToken ct = default)
+    public override async Task StopAsync(CancellationToken cancellationToken)
     {
-        if (_host is null) return;
-        await _host.StopAsync(ct);
-        _host.Dispose();
-        _host = null;
+        _state.AddMsg("Orchestrator stopping...");
+        try { await _cams.StopAsync(cancellationToken).ConfigureAwait(false); } catch { }
+        try { await _plc.DisconnectAsync(cancellationToken).ConfigureAwait(false); } catch { }
+        _state.AddMsg("Orchestrator stopped.");
+        await base.StopAsync(cancellationToken).ConfigureAwait(false);
     }
 }
